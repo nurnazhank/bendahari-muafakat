@@ -904,16 +904,3 @@ tr.cash-confirmed {
 .print-only {
   display: none;
 }
-
-.v-header-merged {
-  text-align: center;
-  padding: 12px 16px;
-}
-.v-doc-meta {
-  margin-top: 6px;
-  font-size: 0.82rem;
-  font-weight: 500;
-  display: flex;
-  justify-content: center;
-  gap: 24px;
-}
