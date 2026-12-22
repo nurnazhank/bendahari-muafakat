@@ -14,6 +14,16 @@
   let cashFilterCategory = "ALL";
   let cashEditRowId = null;
 
+  // Penapis Dashboard
+  let dashDateFrom = "";
+  let dashDateTo = "";
+  let dashCategoryFilter = "ALL";
+  let dashStatusFilter = "ALL";
+
+  // Penapis Rekod Dicop & Ditandatangani
+  let reviewedStatusFilter = "ALL";
+  let reviewedSearchQuery = "";
+
   function esc(str) {
     return String(str || "")
       .replace(/&/g, "&amp;")
@@ -53,6 +63,22 @@
       pelulus: "Pelulus Sumbangan",
     };
     return map[role] || role;
+  }
+
+  function hasRoleSigned(app, role) {
+    const ap = app.approvals || {};
+    if (role === "setiausaha") return Boolean(ap.secretary);
+    if (role === "bendahari") return Boolean(ap.treasurer);
+    if (role === "pelulus") return Boolean(ap.approver);
+    return false;
+  }
+
+  function getRoleApprovalInfo(app, role) {
+    const ap = app.approvals || {};
+    if (role === "setiausaha") return ap.secretary;
+    if (role === "bendahari") return ap.treasurer;
+    if (role === "pelulus") return ap.approver;
+    return null;
   }
 
   function readFileAsDataUrl(file) {
@@ -165,7 +191,6 @@
     }, 1000);
   }
 
-  // Modal helpers
   function openModal(title, bodyHtml, footerHtml) {
     clearSuccessCountdown();
     document.getElementById("modal-title").textContent = title;
@@ -181,7 +206,6 @@
     document.getElementById("modal-footer").innerHTML = "";
   }
 
-  // Signature Pad helper
   function initSignaturePad(canvasId, clearBtnId) {
     const canvas = document.getElementById(canvasId);
     if (!canvas) return null;
@@ -266,6 +290,7 @@
       return [
         { id: "dashboard", label: "Dashboard" },
         { id: "setiausaha-work", label: "Semakan & Pemantauan WhatsApp", badge: pending || null },
+        { id: "reviewed-history", label: "Rekod Dicop & Ditandatangani" },
         { id: "cashflow", label: "Aliran Kewangan (View Sahaja)" },
         { id: "reports", label: "Laporan Bulanan & Tahunan" },
       ];
@@ -277,16 +302,17 @@
       return [
         { id: "dashboard", label: "Dashboard" },
         { id: "bendahari-work", label: "Semakan & Pengeluaran Cek", badge: pending || null },
+        { id: "reviewed-history", label: "Rekod Dicop & Ditandatangani" },
         { id: "cashflow", label: "Aliran Kewangan (Cash In/Out)" },
         { id: "reports", label: "Laporan Bulanan & Tahunan" },
         { id: "admin", label: "Tetapan Admin (Bendahari)" },
       ];
     }
-    // pelulus
     const pendingApr = apps.filter((a) => a.status === STATUS.PENDING_APPROVER).length;
     return [
       { id: "dashboard", label: "Dashboard" },
       { id: "pelulus-work", label: "Kelulusan & Cop Muka Akhir PDF", badge: pendingApr || null },
+      { id: "reviewed-history", label: "Rekod Dicop & Ditandatangani" },
       { id: "cashflow", label: "Aliran Kewangan (View Sahaja)" },
       { id: "reports", label: "Laporan Bulanan & Tahunan" },
     ];
@@ -451,9 +477,7 @@
         await runWithLoader("Sedang menyemak akaun anda...", async () => {
           try {
             await Store.pullFromGas();
-          } catch (_) {
-            // Teruskan guna cache lokal jika tiada internet
-          }
+          } catch (_) {}
         });
         const ok = Store.loginWithCredentials(u, p);
         if (!ok) {
@@ -475,15 +499,14 @@
         try {
           const newUser = await runWithLoader(
             "Sedang mendaftarkan akaun ke Google Sheets...",
-            async () => {
-              return Store.registerApplicant({
+            async () =>
+              Store.registerApplicant({
                 name: document.getElementById("reg-name").value,
                 phone: document.getElementById("reg-phone").value,
                 address: document.getElementById("reg-address").value,
                 username: document.getElementById("reg-username").value,
                 password: p1,
-              });
-            }
+              })
           );
           activeTab = "";
           showSuccessCountdown({
@@ -531,6 +554,9 @@
       case "pelulus-work":
         renderPelulusWorkspace(root);
         break;
+      case "reviewed-history":
+        renderReviewedHistory(root);
+        break;
       case "cashflow":
         renderCashflow(root);
         break;
@@ -571,6 +597,15 @@
       return { cat, sum, count };
     });
     const maxCat = Math.max(1, ...catTotals.map((c) => c.sum));
+
+    const filteredApps = apps.filter((a) => {
+      const created = String(a.createdDate || "");
+      const matchFrom = !dashDateFrom || (created && created >= dashDateFrom);
+      const matchTo = !dashDateTo || (created && created <= dashDateTo);
+      const matchCat = dashCategoryFilter === "ALL" || a.category === dashCategoryFilter;
+      const matchStatus = dashStatusFilter === "ALL" || a.status === dashStatusFilter;
+      return matchFrom && matchTo && matchCat && matchStatus;
+    });
 
     root.innerHTML = `
       <div class="kpi-grid">
@@ -645,7 +680,237 @@
           </table>
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Senarai Penuh Permohonan &amp; Status</h2>
+            <p class="card-subtitle">Tapis mengikut julat tarikh permohonan, jenis sumbangan, atau status semasa.</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge badge-blue">${filteredApps.length} / ${apps.length} Rekod</span>
+            <button class="btn btn-outline btn-sm" id="btn-dash-reset" type="button">Reset Penapis</button>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label>Dari Tarikh</label>
+            <input type="date" id="dash-date-from" value="${esc(dashDateFrom)}">
+          </div>
+          <div class="form-group">
+            <label>Hingga Tarikh</label>
+            <input type="date" id="dash-date-to" value="${esc(dashDateTo)}">
+          </div>
+          <div class="form-group">
+            <label>Jenis Sumbangan</label>
+            <select id="dash-cat">
+              <option value="ALL">Semua Jenis Sumbangan</option>
+              ${state.settings.categories
+                .map(
+                  (c) =>
+                    `<option value="${esc(c)}" ${dashCategoryFilter === c ? "selected" : ""}>${esc(c)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Status Semasa</label>
+            <select id="dash-status">
+              <option value="ALL">Semua Status</option>
+              ${Object.values(STATUS)
+                .map(
+                  (st) =>
+                    `<option value="${esc(st)}" ${dashStatusFilter === st ? "selected" : ""}>${esc(st)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rujukan &amp; Tarikh</th>
+                <th>Pemohon</th>
+                <th>Program / Keterangan</th>
+                <th>Jenis Sumbangan</th>
+                <th class="text-right">Jumlah</th>
+                <th>No. Cek</th>
+                <th>Status Semasa</th>
+                <th>Paparan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredApps.length
+                  ? filteredApps
+                      .map(
+                        (a) => `
+                          <tr>
+                            <td>
+                              <strong>${esc(a.id)}</strong><br>
+                              <small style="color:var(--text-muted);">${esc(Store.formatDateMY(a.createdDate))}</small>
+                            </td>
+                            <td>${esc(a.applicantName)}</td>
+                            <td>${esc(a.description)}</td>
+                            <td><span class="badge badge-gray">${esc(a.category)}</span></td>
+                            <td class="text-right"><strong>${formatRM(a.amount)}</strong></td>
+                            <td>${esc(a.chequeNo || "-")}</td>
+                            <td>${statusBadge(a.status)}</td>
+                            <td style="white-space:nowrap;">
+                              <button class="btn btn-outline btn-sm btn-view-docs" data-id="${esc(a.id)}" type="button">Dokumen</button>
+                              <button class="btn btn-navy btn-sm btn-view-voucher" data-id="${esc(a.id)}" type="button">Baucer</button>
+                            </td>
+                          </tr>
+                        `
+                      )
+                      .join("")
+                  : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted);">Tiada permohonan yang sepadan dengan penapis dipilih.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
     `;
+
+    document.getElementById("dash-date-from").addEventListener("change", (e) => {
+      dashDateFrom = e.target.value;
+      renderDashboard(root);
+    });
+    document.getElementById("dash-date-to").addEventListener("change", (e) => {
+      dashDateTo = e.target.value;
+      renderDashboard(root);
+    });
+    document.getElementById("dash-cat").addEventListener("change", (e) => {
+      dashCategoryFilter = e.target.value;
+      renderDashboard(root);
+    });
+    document.getElementById("dash-status").addEventListener("change", (e) => {
+      dashStatusFilter = e.target.value;
+      renderDashboard(root);
+    });
+    document.getElementById("btn-dash-reset").addEventListener("click", () => {
+      dashDateFrom = "";
+      dashDateTo = "";
+      dashCategoryFilter = "ALL";
+      dashStatusFilter = "ALL";
+      renderDashboard(root);
+    });
+
+    attachCommonAppActions(root);
+  }
+
+  // ==================== REKOD DICOP & DITANDATANGANI ====================
+  function renderReviewedHistory(root) {
+    const user = Store.getCurrentUser();
+    const role = user.role;
+    const allApps = Store.getState().applications;
+
+    const mySignedApps = allApps.filter((a) => hasRoleSigned(a, role));
+    const statusOptions = Array.from(new Set(mySignedApps.map((a) => a.status)));
+
+    const filtered = mySignedApps.filter((a) => {
+      const matchStatus = reviewedStatusFilter === "ALL" || a.status === reviewedStatusFilter;
+      const q = reviewedSearchQuery.trim().toLowerCase();
+      const matchQuery =
+        !q ||
+        String(a.id).toLowerCase().includes(q) ||
+        String(a.applicantName).toLowerCase().includes(q) ||
+        String(a.description).toLowerCase().includes(q) ||
+        String(a.chequeNo || "").toLowerCase().includes(q);
+      return matchStatus && matchQuery;
+    });
+
+    root.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Senarai Permohonan Yang Telah Dicop &amp; Ditandatangani</h2>
+            <p class="card-subtitle">Paparan arkib aktif untuk <strong>${esc(roleLabel(role))}</strong> — tapis mengikut status semasa, semak dokumen, atau lihat baucer.</p>
+          </div>
+          <span class="badge badge-blue">${filtered.length} / ${mySignedApps.length} Rekod</span>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label>Tapis Status Semasa</label>
+            <select id="rev-hist-status">
+              <option value="ALL">Semua Status Semasa</option>
+              ${statusOptions
+                .map(
+                  (st) =>
+                    `<option value="${esc(st)}" ${reviewedStatusFilter === st ? "selected" : ""}>${esc(st)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Cari (No. Rujukan / Pemohon / Program / No. Cek)</label>
+            <input type="text" id="rev-hist-search" placeholder="Contoh: APP-2026-001 atau MBB-884210" value="${esc(reviewedSearchQuery)}">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rujukan &amp; Tarikh Cop</th>
+                <th>Pemohon &amp; Program</th>
+                <th>Jenis</th>
+                <th class="text-right">Jumlah</th>
+                <th>No. Cek</th>
+                <th>Status Semasa</th>
+                <th>Semakan &amp; Dokumen</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filtered.length
+                  ? filtered
+                      .map((a) => {
+                        const info = getRoleApprovalInfo(a, role);
+                        return `
+                          <tr>
+                            <td>
+                              <strong>${esc(a.id)}</strong><br>
+                              <small style="color:var(--text-muted);">Dicop: ${esc(info && info.date ? Store.formatDateMY(info.date) : "-")}</small>
+                            </td>
+                            <td>
+                              <strong>${esc(a.applicantName)}</strong><br>
+                              <small>${esc(a.description)}</small>
+                            </td>
+                            <td><span class="badge badge-gray">${esc(a.category)}</span></td>
+                            <td class="text-right"><strong>${formatRM(a.amount)}</strong></td>
+                            <td>${esc(a.chequeNo || "-")}</td>
+                            <td>${statusBadge(a.status)}</td>
+                            <td style="white-space:nowrap;">
+                              <button class="btn btn-outline btn-sm btn-view-docs" data-id="${esc(a.id)}" type="button">Dokumen</button>
+                              <button class="btn btn-navy btn-sm btn-view-voucher" data-id="${esc(a.id)}" type="button">Lihat Baucer</button>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join("")
+                  : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Tiada rekod yang telah anda cop/tandatangani sepadan dengan tapisan ini.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("rev-hist-status").addEventListener("change", (e) => {
+      reviewedStatusFilter = e.target.value;
+      renderAll();
+    });
+    document.getElementById("rev-hist-search").addEventListener("input", (e) => {
+      reviewedSearchQuery = e.target.value;
+      renderAll();
+    });
+
+    attachCommonAppActions(root);
   }
 
   // ==================== PEMOHON ====================
@@ -2044,7 +2309,6 @@
     document.getElementById("btn-close-d").addEventListener("click", closeModal);
   }
 
-  // Semakan Setiausaha / Bendahari
   async function openReviewModal(appId, role) {
     const state = Store.getState();
     const app = state.applications.find((a) => a.id === appId);
@@ -2168,7 +2432,6 @@
     });
   }
 
-  // Kelulusan Pelulus + Cop Muka Akhir PDF
   async function openApproverModal(appId) {
     const state = Store.getState();
     const app = state.applications.find((a) => a.id === appId);
@@ -2230,7 +2493,6 @@
       await runWithLoader(
         "Sedang mengecop muka akhir PDF & menyimpan keputusan ke Google Drive...",
         async () => {
-          // Stamp last page of proposal PDF
           const propFile = await Store.getFileBlob(app.files.proposalId);
           if (propFile && propFile.dataUrl && window.PDFLib) {
             try {
@@ -2309,7 +2571,6 @@
     document.getElementById("btn-apr-reject").addEventListener("click", () => handleDecision(false));
   }
 
-  // Bendahari Keluarkan Cek & Baucer + Auto-cipta baris kuning
   async function openIssueChequeModal(appId) {
     const state = Store.getState();
     const app = state.applications.find((a) => a.id === appId);
@@ -2384,7 +2645,6 @@
           note: `Cek ${chqNo} dikeluarkan (${Store.formatDateMY(chqDate)}) & baris kuning Cash Outflow dijana.`,
         });
 
-        // Auto-create yellow draft row in Cash In/Out
         const alreadyExists = state.cashflow.some((c) => c.applicationId === app.id);
         if (!alreadyExists) {
           state.cashflow.push({
@@ -2421,7 +2681,6 @@
     });
   }
 
-  // Pemohon terima cek, tandatangan baucer & upload 2 laporan
   async function openPemohonReceiveReportModal(appId) {
     const app = Store.getState().applications.find((a) => a.id === appId);
     const user = Store.getCurrentUser();
@@ -2525,7 +2784,6 @@
     });
   }
 
-  // Setiausaha semak laporan akhir & sahkan SELESAI
   async function openCompleteConfirmModal(appId) {
     const app = Store.getState().applications.find((a) => a.id === appId);
     const user = Store.getCurrentUser();
@@ -2573,7 +2831,6 @@
     });
   }
 
-  // Bootstrap
   async function init() {
     Store.loadState();
 
@@ -2593,9 +2850,7 @@
 
     try {
       await Store.pullFromGas();
-    } catch (_) {
-      // Kekal guna storan lokal jika luar talian
-    }
+    } catch (_) {}
     await Store.ensureSeedPdfs();
     renderAll();
   }
