@@ -1,6 +1,5 @@
 /**
  * Penjana HTML rasmi mengikut templat Baucer Bayaran MUAFAKAT KPMBP.
- * Header atas digabungkan penuh tanpa kotak kanan Tarikh / No. Cek.
  */
 (function (global) {
   function esc(str) {
@@ -48,16 +47,25 @@
 
         <table class="voucher-table">
           <tr>
-            <td colspan="3" class="v-center v-bold" style="font-size:13px;line-height:1.45;">
+            <td colspan="2" class="v-center v-bold" style="width:68%;font-size:13px;line-height:1.4;">
               BAUCER BAYARAN MUAFAKAT<br>
-              KOLEJ PROFESIONAL MARA BANDAR PENAWAR, JOHOR
+              KOLEJ PROFESIONAL MARA BANDAR PENAWAR<br>
+              JOHOR.
+            </td>
+            <td class="v-center v-bold" style="width:32%;font-size:11px;">
+              TARIKH BAUCER/<br>CEK/TRANSAKSI
             </td>
           </tr>
           <tr>
-            <td colspan="3" class="v-center v-bold">BAYARAN KEPADA</td>
+            <td colspan="2" class="v-center v-bold">BAYARAN KEPADA</td>
+            <td rowspan="2" style="vertical-align:top;font-size:11px;line-height:1.8;">
+              <div><strong>TARIKH BAUCER:</strong> ${esc(formatDateMY(app.voucherDate))}</div>
+              <div><strong>NO. CEK:</strong> ${esc(app.chequeNo || "-")}</div>
+              <div><strong>TARIKH CEK:</strong> ${esc(app.chequeIssuedDate ? formatDateMY(app.chequeIssuedDate) : "-")}</div>
+            </td>
           </tr>
           <tr>
-            <td colspan="3" style="vertical-align:top;line-height:1.7;min-height:70px;">
+            <td colspan="2" style="vertical-align:top;line-height:1.7;min-height:70px;">
               <div><strong>Nama &nbsp;&nbsp;:</strong> ${esc(String(app.applicantName || "").toUpperCase())}</div>
               <div><strong>Alamat :</strong> ${esc(app.applicantAddress || "-")}</div>
             </td>
